@@ -106,6 +106,8 @@ type fakeAPI struct {
 	seats    map[string]bool
 	used     int64
 	seen     map[string]bool
+	// signInFor: how the last sign-in named the product.
+	signInFor string
 }
 
 func newFakeAPI(t *testing.T) (*fakeAPI, string) {
@@ -125,7 +127,7 @@ func (f *fakeAPI) token(fp, nonce, auth string, valid time.Duration) SignedToken
 		model = "floating"
 	}
 	return f.sign(Token{Version: 2, Status: "valid", MachineFingerprint: fp, Nonce: nonce, UpdatesPolicy: "lifetime",
-		LicenseModel: model, Auth: auth, IssuedAt: now.Format(time.RFC3339),
+		LicenseModel: model, Auth: auth, SKU: "PLAN-PRO", IssuedAt: now.Format(time.RFC3339),
 		CheckinAfter: now.Add(valid / 2).Format(time.RFC3339), ValidUntil: now.Add(valid).Format(time.RFC3339)})
 }
 
@@ -177,6 +179,7 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			CheckinAfter: now.Add(time.Hour).Format(time.RFC3339), ValidUntil: now.Add(48 * time.Hour).Format(time.RFC3339)})})
 	case "/device/start":
 		f.seen["fp:"+str("machine_fingerprint")] = true
+		f.signInFor = "product_id=" + str("product_id") + " sku=" + str("sku")
 		reply(map[string]any{"device_code": "dev-1", "user_code": "ABCD-EFGH", "verification_url": "https://shop/account/device?code=ABCD-EFGH", "expires_in": 900, "interval": 1})
 	case "/device/poll":
 		if !f.approved {
@@ -319,8 +322,11 @@ func TestTrialAndSignIn(t *testing.T) {
 	api.approved = true
 	api.mu.Unlock()
 	tok, err = c.WaitForSignIn(ctx, s)
-	if err != nil || tok.Auth != "user" || !c.SignedIn() {
+	if err != nil || tok.Auth != "user" || !c.SignedIn() || tok.SKU != "PLAN-PRO" {
 		t.Fatalf("signed in: %v %+v", err, tok)
+	}
+	if api.signInFor != "product_id=p-1 sku=" {
+		t.Fatalf("sign-in named the product as %q", api.signInFor)
 	}
 	// Check-ins now use the secret, not a key.
 	if st := c.Check(ctx); !st.CanRun {
@@ -412,5 +418,31 @@ func TestHardwareComponentsAreHashed(t *testing.T) {
 	}
 	if !looksVirtual("VMware Virtual Platform") || looksVirtual("ThinkPad X1") {
 		t.Fatal("virtual machine markers")
+	}
+}
+
+// TestSignInBySKU: with only a SKU configured, sign-in names the product by
+// it; with neither, sign-in refuses to start.
+func TestSignInBySKU(t *testing.T) {
+	api, pub := newFakeAPI(t)
+	srv := httptest.NewServer(api)
+	defer srv.Close()
+	ctx := context.Background()
+	c, err := New(Config{BaseURL: srv.URL, Tenant: "shop", PublicKeyHex: pub, Fingerprint: "fp-s", CachePath: filepath.Join(t.TempDir(), "licence.json"), SKU: "PLAN-FREE"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.StartSignIn(ctx); err != nil {
+		t.Fatalf("start by sku: %v", err)
+	}
+	if api.signInFor != "product_id= sku=PLAN-FREE" {
+		t.Fatalf("sign-in named the product as %q", api.signInFor)
+	}
+	none, err := New(Config{BaseURL: srv.URL, Tenant: "shop", PublicKeyHex: pub, Fingerprint: "fp-n", CachePath: filepath.Join(t.TempDir(), "licence.json")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := none.StartSignIn(ctx); err == nil {
+		t.Fatal("sign-in without ProductID or SKU must fail")
 	}
 }

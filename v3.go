@@ -67,13 +67,18 @@ var (
 // StartSignIn begins signing this machine in with a customer account
 // (products sold for sign-in, or key-or-sign-in).
 func (c *Client) StartSignIn(ctx context.Context) (*SignIn, error) {
-	if c.cfg.ProductID == "" {
-		return nil, errors.New("license: Config.ProductID is required for sign-in")
+	product := map[string]any{"product_id": c.cfg.ProductID}
+	switch {
+	case c.cfg.ProductID != "":
+	case c.cfg.SKU != "":
+		product = map[string]any{"sku": c.cfg.SKU}
+	default:
+		return nil, errors.New("license: Config.ProductID or Config.SKU is required for sign-in")
 	}
 	var out struct {
 		Data SignIn `json:"data"`
 	}
-	body := c.clientInfo(map[string]any{"product_id": c.cfg.ProductID}, "")
+	body := c.clientInfo(product, "")
 	if err := c.postJSON(ctx, "/device/start", body, &out); err != nil {
 		return nil, err
 	}

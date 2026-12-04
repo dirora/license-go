@@ -59,6 +59,10 @@ type Config struct {
 	ExtraPublicKeysHex []string
 	// ProductID is your product's id (trials and sign-in need it).
 	ProductID string
+	// SKU names the product for sign-in instead of ProductID (a SKU stays
+	// the same when the shop renames the product). Used when ProductID is
+	// empty. A licence on any plan of the product signs in.
+	SKU string
 	// Fingerprint identifies this machine (default: MachineFingerprint(Tenant)).
 	Fingerprint string
 	// MachineLabel is shown to the customer in their account (default: hostname).
@@ -121,6 +125,8 @@ type Token struct {
 	Seats int    `json:"seats,omitempty"`
 	// Offline: activated with a licence file; no check-ins.
 	Offline bool `json:"offline,omitempty"`
+	// SKU of the licence's current plan; empty when the product has none.
+	SKU string `json:"sku,omitempty"`
 }
 
 // SignedToken is the wire form: the payload bytes and their signature.
